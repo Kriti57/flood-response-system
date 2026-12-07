@@ -1,0 +1,7 @@
+{
+  "scenarios": [
+    { "id": 1, "name": "Moderate flood", "flood_multiplier": 0.5, "resource_multiplier": 1.0 },
+    { "id": 2, "name": "Severe flood", "flood_multiplier": 1.0, "resource_multiplier": 1.0 },
+    { "id": 3, "name": "Severe flood + fewer resources", "flood_multiplier": 1.0, "resource_multiplier": 0.5 }
+  ]
+}
