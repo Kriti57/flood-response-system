@@ -11,42 +11,62 @@ from streamlit_folium import st_folium
 # Configuration
 # --------------------------------------------------
 
-DATA_DIR = Path(__file__).parent / "mock_data"
-REAL_ALLOCATION_PATH = Path(__file__).parent.parent / "module_c_allocation" / "allocation_output.json"
-REAL_RISK_PATH = Path(__file__).parent.parent / "module_b_risk_scoring" / "sample_output" / "risk_output.json"
-REAL_ROUTE_PATH = Path(__file__).parent.parent / "module_d_routing" / "route_output.json"
-REAL_FLOOD_PATH = Path(__file__).parent.parent / "module_a_flood_detection" / "outputs" / "sample_output_DEMO_sen1floods11_chip.json.json"
-
+HERE = Path(__file__).parent
+ROOT = HERE.parent
+RESULTS_DIR = HERE / "results"
 MAP_CENTER = [27.9226, 85.1490]
+
+# Phase 1 files, used when a scenario file has not arrived yet
+FALLBACKS = {
+    "flood": ROOT / "module_a_flood_detection" / "outputs" / "sample_output_DEMO_sen1floods11_chip.json.json",
+    "risk": ROOT / "module_b_risk_scoring" / "sample_output" / "risk_output.json",
+    "allocation": ROOT / "module_c_allocation" / "allocation_output.json",
+    "routes": ROOT / "module_d_routing" / "route_output.json",
+}
+
+STAGE_NAMES = {
+    "flood": "Flood detection",
+    "risk": "Risk scoring",
+    "allocation": "Allocation",
+    "routes": "Routing",
+}
 
 
 # --------------------------------------------------
 # Helper functions
 # --------------------------------------------------
 
-def load_json(filename):
-    file_path = DATA_DIR / filename
-    with open(file_path, "r", encoding="utf-8") as file:
-        return json.load(file)
+def candidate_paths(kind, sid):
+    """Where to look for a scenario file. Scenario 3 reuses scenario 2 risk."""
+    risk_id = 2 if sid == 3 else sid
+    if kind == "flood":
+        return [RESULTS_DIR / f"flood_s{sid}.json"]
+    if kind == "risk":
+        return [ROOT / "module_b_risk_scoring" / "scenario_outputs" / f"risk_s{risk_id}.json",
+                RESULTS_DIR / f"risk_s{risk_id}.json"]
+    if kind == "allocation":
+        return [ROOT / "module_c_allocation" / "scenario_outputs" / f"allocation_s{sid}.json",
+                RESULTS_DIR / f"allocation_s{sid}.json"]
+    if kind == "routes":
+        return [ROOT / "module_d_routing" / "scenario_outputs" / f"routes_s{sid}.json",
+                RESULTS_DIR / f"routes_s{sid}.json"]
+    return []
 
 
-def load_real_allocation():
-    with open(REAL_ALLOCATION_PATH, "r", encoding="utf-8") as file:
-        return json.load(file)
+def load_scenario_data(kind, sid):
+    """Returns (data, used_fallback)."""
+    for path in candidate_paths(kind, sid):
+        if path.exists():
+            return json.loads(path.read_text(encoding="utf-8")), False
+    return json.loads(FALLBACKS[kind].read_text(encoding="utf-8")), True
 
 
-def load_real_risk():
-    with open(REAL_RISK_PATH, "r", encoding="utf-8") as file:
-        return json.load(file)
+def show_markdown_file(path, missing_message):
+    if path.exists():
+        st.markdown(path.read_text(encoding="utf-8"))
+    else:
+        st.info(missing_message)
 
-def load_real_routes():
-    with open(REAL_ROUTE_PATH, "r", encoding="utf-8") as file:
-        return json.load(file)
-
-
-def load_real_flood():
-    with open(REAL_FLOOD_PATH, "r", encoding="utf-8") as file:
-        return json.load(file)
 
 def risk_color(score):
     if score >= 0.7:
@@ -69,62 +89,72 @@ def marker_style(resource_id):
 
 
 # --------------------------------------------------
-# Load pipeline outputs
-# --------------------------------------------------
-
-flood_data = load_real_flood()
-risk_data = load_real_risk()
-allocation_data = load_real_allocation()
-route_data = load_real_routes()
-
-
-# --------------------------------------------------
 # Page configuration + custom styling
 # --------------------------------------------------
 
 st.set_page_config(
-    page_title="Flood Response System",
+    page_title="Disaster Response Optimization",
     page_icon="🌊",
     layout="wide"
 )
 
 st.markdown("""
 <style>
-    .main-header {
-        font-size: 2.2rem;
-        font-weight: 700;
-        margin-bottom: 0;
-    }
-    .sub-header {
-        font-size: 1.1rem;
-        color: #9ca3af;
-        margin-top: 0;
-    }
+    .main-header { font-size: 2.2rem; font-weight: 700; margin-bottom: 0; }
+    .sub-header { font-size: 1.1rem; color: #9ca3af; margin-top: 0; }
     div[data-testid="stMetric"] {
         background-color: rgba(255, 255, 255, 0.03);
         border: 1px solid rgba(255, 255, 255, 0.08);
         border-radius: 10px;
         padding: 14px 18px;
     }
-    div[data-testid="stDataFrame"] {
-        border-radius: 8px;
-        overflow: hidden;
-    }
+    div[data-testid="stDataFrame"] { border-radius: 8px; overflow: hidden; }
 </style>
 """, unsafe_allow_html=True)
+
+
+# --------------------------------------------------
+# Scenario selection
+# --------------------------------------------------
+
+scenarios = json.loads((ROOT / "shared" / "scenarios.json").read_text(encoding="utf-8"))["scenarios"]
+scenario_by_name = {s["name"]: s for s in scenarios}
+
+st.sidebar.header("Scenario")
+scenario_name = st.sidebar.selectbox("Choose a flood scenario", list(scenario_by_name.keys()), index=1)
+scenario = scenario_by_name[scenario_name]
+sid = scenario["id"]
+st.sidebar.caption(
+    f"Flood x {scenario['flood_multiplier']} | Resources x {scenario['resource_multiplier']}"
+)
+
+flood_data, flood_fb = load_scenario_data("flood", sid)
+risk_data, risk_fb = load_scenario_data("risk", sid)
+allocation_data, alloc_fb = load_scenario_data("allocation", sid)
+route_data, route_fb = load_scenario_data("routes", sid)
+
+fallback_stages = [STAGE_NAMES[k] for k, used in
+                   {"flood": flood_fb, "risk": risk_fb, "allocation": alloc_fb, "routes": route_fb}.items() if used]
 
 
 # --------------------------------------------------
 # Header
 # --------------------------------------------------
 
-st.markdown('<p class="main-header">🌊 Flood Response System</p>', unsafe_allow_html=True)
+st.markdown('<p class="main-header">🌊 Multimodal Geospatial AI for Disaster Response Optimization</p>', unsafe_allow_html=True)
 st.markdown('<p class="sub-header">Trishuli / Nuwakot, Nepal — Emergency Response Dashboard</p>', unsafe_allow_html=True)
 
 st.info(
-    "📍 Simulated flood-response scenario inspired by the August 2026 Bhote Koshi-Trishuli flood event.",
+    "📍 Simulated flood-response scenario inspired by the August 2026 Bhote Koshi-Trishuli flood event. "
+    f"Showing: **{scenario_name}**.",
     icon="ℹ️"
 )
+
+if fallback_stages:
+    st.warning(
+        "Scenario files not found yet for: " + ", ".join(fallback_stages) +
+        ". Showing Phase 1 data for those stages."
+    )
 
 
 # --------------------------------------------------
@@ -168,7 +198,6 @@ with left:
     flood_display["flood_pct"] = (flood_display["flood_pct"] * 100).round(1)
     flood_display["mask_confidence"] = (flood_display["mask_confidence"] * 100).round(1)
     flood_display.columns = ["Zone", "Flood %", "Confidence %"]
-
     st.dataframe(flood_display, width="stretch", hide_index=True)
 
 with right:
@@ -181,7 +210,6 @@ with right:
     risk_display["risk_level"] = risk_display["risk_score"].apply(risk_color)
     risk_display = risk_display[["risk_level", "zone_id", "risk_score", "population_affected", "road_accessibility", "priority_rank"]]
     risk_display.columns = ["", "Zone", "Risk Score", "Population", "Road Access", "Priority"]
-
     st.dataframe(risk_display, width="stretch", hide_index=True)
 
 
@@ -192,18 +220,21 @@ with right:
 st.divider()
 st.subheader("📊 Optimized vs Baseline Allocation")
 
-col_a, col_b, col_c = st.columns(3)
-col_a.metric("Baseline (Greedy)", "85.26")
-col_b.metric("Optimized (ILP)", "88.10", delta="+3.3%")
-col_c.metric("Zones Covered", "3 of 9 (Z1, Z2, Z5)", help="Zones that received at least one resource")
+zones_covered = allocation_df["assigned_zone"].dropna().nunique()
 
-st.caption(
-    "Score = sum of (risk_score x people_covered) across all zones. Optimized allocation "
-    "beats naive greedy baseline by matching resource type to zone conditions "
-    "(rescue teams to Z2, ambulances to Z5, boats to Z1, based on real road accessibility). "
-    "Fleet size (5 rescue teams, 8 ambulances, 3 boats) is an assumed scenario, not official "
-    "data - coverage is 125/953 people given this fleet size."
-)
+if sid == 2:
+    col_a, col_b, col_c = st.columns(3)
+    col_a.metric("Baseline (Greedy)", "85.26")
+    col_b.metric("Optimized (ILP)", "88.10", delta="+3.3%")
+    col_c.metric("Zones Covered", f"{zones_covered} of {len(risk_df)}")
+    st.caption(
+        "Phase 1 run on the severe flood scenario. Score = sum of (risk_score x people_covered). "
+        "The fleet (5 rescue teams, 8 ambulances, 3 boats) is an assumed scenario, not official data. "
+        "See the Results panel below for the numbers on all three scenarios."
+    )
+else:
+    st.metric("Zones Covered", f"{zones_covered} of {len(risk_df)}")
+    st.info("Optimized vs baseline numbers for this scenario are in the Results panel below.")
 
 
 # --------------------------------------------------
@@ -217,6 +248,7 @@ alloc_tab1, alloc_tab2 = st.tabs(["Table", "By Type"])
 
 with alloc_tab1:
     allocation_display = allocation_df[["resource_id", "assigned_zone"]].copy()
+    allocation_display["assigned_zone"] = allocation_display["assigned_zone"].fillna("Unassigned")
     allocation_display.columns = ["Resource", "Assigned Zone"]
     st.dataframe(allocation_display, width="stretch", hide_index=True)
 
@@ -240,22 +272,20 @@ st.caption("🔴 Rescue Teams &nbsp;&nbsp; 🔵 Ambulances &nbsp;&nbsp; 🟢 Boa
 m = folium.Map(location=MAP_CENTER, zoom_start=12, tiles="OpenStreetMap")
 
 for resource in allocation_data:
-    lat = resource["base_lat"]
-    lng = resource["base_lng"]
     style = marker_style(resource["resource_id"])
+    zone_label = resource["assigned_zone"] or "Unassigned"
 
     folium.Marker(
-        location=[lat, lng],
-        popup=f"<b>{resource['resource_id']}</b><br>Assigned Zone: {resource['assigned_zone']}",
+        location=[resource["base_lat"], resource["base_lng"]],
+        popup=f"<b>{resource['resource_id']}</b><br>Assigned Zone: {zone_label}",
         tooltip=resource["resource_id"],
         icon=folium.Icon(icon=style["icon"], prefix="fa", color=style["color"])
     ).add_to(m)
 
-for route_data_item in route_data:
-    route = route_data_item["route"]
+for route_item in route_data:
     folium.PolyLine(
-        locations=route,
-        popup=f"{route_data_item['resource_id']} - ETA: {route_data_item['eta_minutes']} min",
+        locations=route_item["route"],
+        popup=f"{route_item['resource_id']} - ETA: {route_item['eta_minutes']} min",
         weight=4,
         color="#4a90d9",
         opacity=0.8
@@ -273,11 +303,51 @@ st_folium(m, width=None, height=600)
 st.divider()
 st.subheader("🚨 Dynamic Routing")
 
-route_display = pd.DataFrame(route_data)
-route_display = route_display[["resource_id", "eta_minutes"]]
-route_display.columns = ["Resource", "ETA (minutes)"]
+if route_data:
+    route_display = pd.DataFrame(route_data)[["resource_id", "eta_minutes"]]
+    route_display.columns = ["Resource", "ETA (minutes)"]
+    st.dataframe(route_display, width="stretch", hide_index=True)
+else:
+    st.info("No routes for this scenario.")
 
-st.dataframe(route_display, width="stretch", hide_index=True)
+
+# --------------------------------------------------
+# Results panel (Phase 2 Review 1)
+# --------------------------------------------------
+
+st.divider()
+with st.expander("📈 Results (Phase 2 Review 1)", expanded=False):
+    tab_alloc, tab_route, tab_sens, tab_model = st.tabs(
+        ["Allocation", "Routing", "Risk sensitivity", "Flood model"]
+    )
+
+    with tab_alloc:
+        show_markdown_file(ROOT / "module_c_allocation" / "results.md",
+                           "Allocation results not available yet.")
+
+    with tab_route:
+        show_markdown_file(ROOT / "module_d_routing" / "routing_results.md",
+                           "Routing results not available yet.")
+
+    with tab_sens:
+        sens_path = ROOT / "module_b_risk_scoring" / "sensitivity.csv"
+        if sens_path.exists():
+            st.dataframe(pd.read_csv(sens_path), width="stretch", hide_index=True)
+            st.caption("Zone rank under different weight sets and scenarios.")
+        else:
+            st.info("Sensitivity table not available yet.")
+
+    with tab_model:
+        m1, m2 = st.columns(2)
+        m1.metric("Test IoU", "0.59")
+        m2.metric("Test F1", "0.742")
+        st.caption("U-Net (ResNet34 encoder) on Sen1Floods11 test chips.")
+        figures = sorted((ROOT / "module_a_flood_detection" / "figures").glob("*.png"))
+        if figures:
+            for fig in figures:
+                st.image(str(fig), caption=fig.stem)
+        else:
+            st.info("Prediction figures not available yet.")
 
 
 # --------------------------------------------------
@@ -286,6 +356,6 @@ st.dataframe(route_display, width="stretch", hide_index=True)
 
 st.divider()
 st.caption(
-    "✅ All four pipeline stages now use real data: Flood Detection (Sen1Floods11 demo chip, "
-    "not Nepal imagery), Risk Scoring, Resource Allocation, and Dynamic Routing."
+    "Flood detection uses a Sen1Floods11 benchmark chip, not Nepal imagery. "
+    "Scenarios are made by scaling the flood output and the resource fleet."
 )
