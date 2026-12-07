@@ -344,7 +344,7 @@ with st.expander("📈 Results (Phase 2 Review 1)", expanded=False):
         st.caption("U-Net (ResNet34 encoder) on Sen1Floods11 test chips.")
         table_path = ROOT / "module_a_flood_detection" / "figures" / "iou_f1_table.md"
         if table_path.exists() and table_path.read_text(encoding="utf-8").strip():
-            st.markdown(table_path.read_text(encoding="utf-8"))
+            st.markdown("\n".join(table_path.read_text(encoding="utf-8").splitlines()[1:]))
         figures = sorted((ROOT / "module_a_flood_detection" / "figures").glob("*.png"))
         if figures:
             for fig in figures:
